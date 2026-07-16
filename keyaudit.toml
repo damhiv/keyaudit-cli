@@ -1,0 +1,14 @@
+# keyaudit settings
+[scan]
+max_bytes = 262144
+extensions = [".sh", ".bash", ".zsh", ".profile"]
+
+[heuristics]
+secret_names = "(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)"
+require_export = true
+
+[allow]
+names = ["PUBLIC_TOKEN_NAME", "TOKENIZER_PATH"]
+
+[exclude]
+paths = [".git", "node_modules", "vendor"]
