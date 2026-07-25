@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+LIB="$SCRIPT_DIR/../lib/keyaudit.sh"
+
+if [ ! -r "$LIB" ]; then
+  printf 'keyaudit: missing library: %s\n' "$LIB" >&2
+  exit 3
+fi
+
+# shellcheck source=../lib/keyaudit.sh
+. "$LIB"
+
+usage() {
+  cat <<'USAGE'
+Usage: keyaudit [options] [profile ...]
+
+Audit shell profiles for exported variables whose names look like secrets.
+
+Options:
+  --config PATH          TOML configuration file (default: keyaudit.toml)
+  --format text|json     Output format (default: text)
+  --strict               Treat missing profiles as errors
+  --fail-on-findings     Exit 1 when findings are present
+  --exclude TEXT         Skip paths containing TEXT; repeatable
+  -h, --help             Show this help
+USAGE
+}
+
+config_path="$SCRIPT_DIR/../keyaudit.toml"
+format="text"
+fail_on_findings=0
+profiles=()
+excludes=()
+STRICT=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config)
+      if [ "$#" -lt 2 ]; then
+        printf 'keyaudit: missing value for --config\n' >&2
+        exit 2
+      fi
+      config_path=$2
+      shift 2
+      ;;
+    --format)
+      if [ "$#" -lt 2 ]; then
+        printf 'keyaudit: missing value for --format\n' >&2
+        exit 2
+      fi
+      format=$2
+      shift 2
+      ;;
+    --exclude)
+      if [ "$#" -lt 2 ]; then
+        printf 'keyaudit: missing value for --exclude\n' >&2
+        exit 2
+      fi
+      excludes+=("$2")
+      shift 2
+      ;;
+    --strict)
+      STRICT=1
+      shift
+      ;;
+    --fail-on-findings)
+      fail_on_findings=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      while [ "$#" -gt 0 ]; do
+        profiles+=("$1")
+        shift
+      done
+      ;;
+    -*)
+      printf 'keyaudit: unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      profiles+=("$1")
+      shift
+      ;;
+  esac
+done
+
+case "$format" in
+  text|json) ;;
+  *)
+    printf 'keyaudit: unsupported format: %s\n' "$format" >&2
+    exit 2
+    ;;
+esac
+
+load_config "$config_path" || exit 3
+
+for excluded in "${excludes[@]}"; do
+  EXCLUDE_PATHS+=("$excluded")
+done
+
+if [ "${#profiles[@]}" -eq 0 ]; then
+  for candidate in "$HOME/.bashrc" "$HOME/.profile" "$HOME/.zshrc"; do
+    if [ -f "$candidate" ]; then
+      profiles+=("$candidate")
+    fi
+  done
+fi
+
+if [ "${#profiles[@]}" -eq 0 ]; then
+  printf 'keyaudit: no profiles to scan\n' >&2
+  exit 3
+fi
+
+status=0
+for profile in "${profiles[@]}"; do
+  scan_file "$profile" || status=$?
+done
+
+emit_findings "$format"
+
+if [ "$status" -ne 0 ]; then
+  exit "$status"
+fi
+if [ "$fail_on_findings" -eq 1 ] && [ "${#FINDINGS[@]}" -gt 0 ]; then
+  exit 1
+fi
+exit 0
